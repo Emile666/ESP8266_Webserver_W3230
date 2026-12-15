@@ -110,6 +110,7 @@ void sendCommands(void)
   switch (scStd)
   {
     case 0: tk = millis() + 1000; // every second
+            if (pnr == 0) Serial.println(); // Maak RX-buffer van W3230 eerst leeg met een Enter
             if (pnr <= MAXPROFILES) {
               sprintf(s, "p%d", pnr);
             } else {
@@ -189,7 +190,6 @@ uint8_t execute_single_command(char *s)
      case 'p':
         i = 0;
         p = strtok(&s[3],delim);  // start with first data-value
-        Serial.println(s);
         if (num < MAXPROFILES)   
         {  // One of the profiles
            while ((i < PROFILE_SIZE) && (p != NULL))
@@ -217,6 +217,12 @@ uint8_t execute_single_command(char *s)
           w3230Ver.trim(); // Verwijder eventuele \r of spaties
         } // if
         break;
+
+     case 'W': // Antwoord op s0 van W3230
+        w3230Ver = String(s);
+        w3230Ver.trim();
+        break;
+
      default: rval = 1; // ERR
               break;
    } // switch
@@ -236,21 +242,23 @@ void loop(void) {
   if (Serial.available() > 0)
   {
     byte c = Serial.read();
-    if ((rs232_idx < sizeof rs232_buff) && (c != '\n'))
+    if ((rs232_idx < sizeof(rs232_buff)-1) && (c != '\n'))
     {
-      rs232_buff[rs232_idx++] = c;
-      if (c == '\r') // (CR,13) end of word
+      if (c == '\r') // CR, 13 end of line
       {
+        rs232_buff[rs232_idx] = '\0'; // Null-terminate the string
         execute_single_command(rs232_buff);
-        rs232_idx = 0;  
+        rs232_idx = 0; // Reset index for next command
       } // if
+      else
+      {
+        rs232_buff[rs232_idx++] = c;
+      } // else
     } // if
     else rs232_idx = 0; // reset index
   } // if
   else sendCommands(); // only sent commands when receive-buffer is empty
-
   freeRAM = system_get_free_heap_size();
-
 } // loop()
 
 //----------------------------------------------------------------------------------
@@ -436,8 +444,10 @@ void normalWebPages(void)
   server.on("/data.json", HTTP_GET, [](AsyncWebServerRequest *request){
     String html;
     html  = "{\"T1\":\"" + String(t1*0.1) + "\",\"T2\":\"" + String(t2*0.1) + "\",\"HeatCool\":\"" + String(hc) + "\",";
-    html += "\"SP\":\"" + String(sp*0.1) + "\",\"OW1\":\"" + String(ow*0.1) + "\",\"RAM\":\"" + String(freeRAM) + "\",";
-    html += "\"VER\":\"" + w3230Ver + "\"}";
+    html += "\"SP\":\"" + String(sp*0.1,1) + "\",\"OW1\":\"" + String(ow*0.1) + "\",\"RAM\":\"" + String(freeRAM) + "\",";
+    html += "\"PID\":\"" + String(pid_out) + "\",\"FAN\":\"" + String(fan_ctrl) + "\",";
+    html += "\"ESPVER\":\"" + String(VERSION) + "\",";
+    html += "\"VER\":\"" + String(w3230Ver) + "\"}";
     request->send(200, "application/json", html);
   });
 
@@ -478,13 +488,6 @@ void APPages(void)
     // print the network number and name for each network found:
     for (int i = 0; i<numSsid; i++) 
     {
-      //char s[10];
-      //sprintf(s,"%02d) ",i);
-      //Serial.print(s);
-      //Serial.print(WiFi.SSID(i));
-      //Serial.print(", ");
-      //Serial.print(WiFi.RSSI(i));
-      //Serial.println(" dBm");
       wifiList[i].name = WiFi.SSID(i);
       wifiList[i].rssi = WiFi.RSSI(i);
     } // for i

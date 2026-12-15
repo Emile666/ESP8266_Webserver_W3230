@@ -18,9 +18,12 @@
 
     <div style="width:300px; text-align:center; margin: 0 auto;">
       <h3 style="font-size:200%; margin-bottom:5px;">W3230</h3>
+      <div id="espver" style="font-size:14px; color:#555; font-weight:bold; margin-bottom:2px;">ESP01 Ver: --</div>
       <div id="ver" style="font-size:14px; color:#555; font-weight:bold; margin-bottom:10px;">W3230 Ver: --</div>
       <div id="Std" style="font-weight:bold; font-size:20px; margin:10px 0;">IDLE</div>
       <div id="SP" style="color:green; font-weight:bold; font-size:20px; margin:10px 0;">Setpoint -- &deg;C</div>
+      <div id="pid" style="font-weight:bold; font-size:16px; color:#333; margin:6px 0;">PID Output: -- %</div>
+      <div id="fan" style="font-weight:bold; font-size:16px; color:#555; margin:6px 0;">Fan Control: --</div>
       <h4 style="color:#555; margin-bottom:15px;">Free RAM = <span id="ram">--</span> Bytes</h4>
 
       <div id="chart_div1" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
@@ -59,7 +62,15 @@
           if (d.T2 !== undefined) drawGauge(chart2, data2, 'T2 \u00B0C', d.T2);
           if (d.OW1 !== undefined) drawGauge(chart3, data3, 'OW \u00B0C', d.OW1);
           if (d.SP !== undefined) document.getElementById('SP').innerText = 'Setpoint ' + d.SP + ' \u00B0C';
+          if (d.PID !== undefined) document.getElementById('pid').innerText = 'PID Output: ' + d.PID + ' %';
+          if (d.FAN !== undefined) {
+            let fanOn = (parseInt(d.FAN) === 1);
+            let fanEl = document.getElementById('fan');
+            fanEl.innerText = 'Fan Control: ' + (fanOn ? 'ON' : 'OFF');
+            fanEl.style.color = fanOn ? 'green' : '#555';
+          }
           if (d.RAM !== undefined) document.getElementById('ram').innerText = d.RAM;
+          if (d.ESPVER !== undefined) document.getElementById('espver').innerText = 'ESP Firmware: ' + d.ESPVER;
           if (d.VER !== undefined) document.getElementById('ver').innerText = d.VER;
           let hc = parseInt(d.HeatCool);
           let el = document.getElementById('Std');

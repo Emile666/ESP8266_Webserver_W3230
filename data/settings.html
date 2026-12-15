@@ -54,17 +54,17 @@
       ["SA",  "Show Alarm On/Off"],
       ["cd",  "(min.) Cooling Delay"],
       ["hd",  "(min.) Heating Delay"],
-      ["CF",  "Celsius/Fahrenheit"],
+      ["CF",  "Celsius (0) / Fahrenheit (1)"],
       ["Kc",  "(%/&deg;C) PID gain"],
       ["Ti",  "(sec) PID integral time-constant"],
-      ["Td",  "(sec) PID diff. time-constant"],
+      ["Td",  "(sec) PID differential time-constant"],
       ["Ts",  "(sec) PID sample-time"],
       ["Fan", "1=Use One-Wire sensor for Fan-Control"],
-      ["Flo", "Lower-Limit Temp. for Fan-Control"],
-      ["Fhi", "Upper-Limit Temp. for Fan-Control"],
-      ["Hpl", "Heating Power-Limit"],
-      ["Hpt", "Total Heating Power"],
-      ["rn",  "Set Run-mode 0-5, 6=th"]
+      ["Flo", "(E-1 &deg;C) Lower-Limit for Fan-Control"],
+      ["Fhi", "(E-1 &deg;C) Upper-Limit for Fan-Control"],
+      ["Hpl", "(W) Heating Power-Limit"],
+      ["Hpt", "(W) Total Heating Power"],
+      ["rn",  "Set Run-mode 0-5, 6=thermostat"]
     ];
 
     function getProfLabel(idx) {
