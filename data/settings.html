@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" type="text/css" href="main.css">
+  <title>W3230 Settings</title>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; margin: 15px; background: #f4f6f8; }
+    .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 15px 0; }
+    .tabs button { padding: 8px 14px; cursor: pointer; border: 1px solid #888; border-radius: 5px; background: #fff; font-weight: bold; }
+    .tabs button.active { background: #2b7de9; color: white; border-color: #1a5bb8; }
+    .box { max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #ccc; border-radius: 8px; padding: 12px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 7px 6px; border-bottom: 1px solid #eee; text-align: left; gap: 10px; }
+    .row:last-child { border-bottom: none; }
+    .row label { font-size: 14px; color: #333; }
+    .row label b { color: #1a5bb8; display: inline-block; min-width: 38px; }
+    .row input { width: 85px; text-align: center; font-size: 15px; padding: 4px; border: 1px solid #bbb; border-radius: 4px; }
+    .saved { border-color: #28a745 !important; background-color: #e8f8e8; }
+  </style>
+</head>
+<body>
+  <div class="nav" id="nav">
+    <a href="javascript:void(0)" class="close" onclick="closeNav()">&times;</a>
+    <a href="/">Home</a>
+    <a href="/settings.html?tab=0">Profiles</a>
+    <a href="/settings.html?tab=6">Parameters</a>
+  </div>
+  <span onclick="openNav()" class="open" id="open" style="float:left;">&#9776;</span>
+
+  <h2 id="pageTitle">W3230 Settings</h2>
+
+  <div class="tabs" id="profTabs">
+    <button onclick="showTab(0)" id="t0">Profile 0</button>
+    <button onclick="showTab(1)" id="t1">Profile 1</button>
+    <button onclick="showTab(2)" id="t2">Profile 2</button>
+    <button onclick="showTab(3)" id="t3">Profile 3</button>
+    <button onclick="showTab(4)" id="t4">Profile 4</button>
+    <button onclick="showTab(5)" id="t5">Profile 5</button>
+  </div>
+
+  <div class="box" id="list">Loading...</div>
+
+  <script>
+    let cfg = null;
+    const urlParams = new URLSearchParams(window.location.search);
+    let curTab = parseInt(urlParams.get('tab')) || 0;
+
+    const paramNames = [
+      ["SP",  "(E-1 &deg;C) Setpoint value"],
+      ["hy",  "(E-1 &deg;C) Hysteresis"],
+      ["hy2", "(E-1 &deg;C) Hysteresis 2"],
+      ["tc",  "(E-1 &deg;C) Temperature Correction"],
+      ["tc2", "(E-1 &deg;C) Temperature Correction 2"],
+      ["SA",  "Show Alarm On/Off"],
+      ["cd",  "(min.) Cooling Delay"],
+      ["hd",  "(min.) Heating Delay"],
+      ["CF",  "Celsius/Fahrenheit"],
+      ["Kc",  "(%/&deg;C) PID gain"],
+      ["Ti",  "(sec) PID integral time-constant"],
+      ["Td",  "(sec) PID diff. time-constant"],
+      ["Ts",  "(sec) PID sample-time"],
+      ["Fan", "1=Use One-Wire sensor for Fan-Control"],
+      ["Flo", "Lower-Limit Temp. for Fan-Control"],
+      ["Fhi", "Upper-Limit Temp. for Fan-Control"],
+      ["Hpl", "Heating Power-Limit"],
+      ["Hpt", "Total Heating Power"],
+      ["rn",  "Set Run-mode 0-5, 6=th"]
+    ];
+
+    function getProfLabel(idx) {
+      if (idx === 18) return ["End", "Profile End Action (0=Stop, 1=Hold)"];
+      let step = Math.floor(idx / 2) + 1;
+      return (idx % 2 === 0)
+        ? ["SP" + step, "(E-1 &deg;C) Step " + step + " Temperature"]
+        : ["t" + step,  "(hrs/min) Step " + step + " Duration"];
+    }
+
+    function loadSettings() {
+      fetch('/settings.json')
+        .then(r => r.json())
+        .then(d => {
+          cfg = d;
+          showTab(curTab);
+        })
+        .catch(() => {
+          document.getElementById('list').innerText = 'Error loading /settings.json';
+        });
+    }
+
+    function showTab(tab) {
+      curTab = tab;
+      let isParam = (tab === 6);
+      document.getElementById('profTabs').style.display = isParam ? 'none' : 'flex';
+      document.getElementById('pageTitle').innerText = isParam ? 'W3230 Parameters' : ('W3230 Profile ' + tab);
+
+      if (!isParam) {
+        for (let i = 0; i <= 5; i++) {
+          document.getElementById('t' + i).className = (i === tab) ? 'active' : '';
+        }
+      }
+      if (!cfg) return;
+
+      let arr = isParam ? cfg.pars : cfg.prof[tab];
+      let offset = tab * cfg.prof[0].length;
+      let html = '';
+
+      arr.forEach((val, idx) => {
+        let nr = offset + idx;
+        let info = isParam
+          ? (paramNames[idx] || ["P" + idx, "Parameter " + idx])
+          : getProfLabel(idx);
+
+        html += `<div class="row">
+                   <label><b>${info[0]}</b> ${info[1]}:</label>
+                   <input type="number" value="${val}" onchange="saveVal(${nr}, this)">
+                 </div>`;
+      });
+      document.getElementById('list').innerHTML = html;
+    }
+
+    function saveVal(nr, el) {
+      let val = parseInt(el.value) || 0;
+      fetch('/set?nr=' + nr + '&val=' + val)
+        .then(r => {
+          if (r.ok) {
+            let pSize = cfg.prof[0].length;
+            let tab = Math.floor(nr / pSize);
+            let idx = nr % pSize;
+            if (tab < 6) cfg.prof[tab][idx] = val;
+            else cfg.pars[idx] = val;
+
+            el.classList.add('saved');
+            setTimeout(() => el.classList.remove('saved'), 1000);
+          }
+        });
+    }
+
+    function openNav() {
+      document.getElementById("open").style.display = "none";
+      document.getElementById("nav").style.width = "100%";
+    }
+    function closeNav() {
+      document.getElementById("nav").style.width = "0";
+      document.getElementById("open").style.display = "block";
+    }
+
+    loadSettings();
+  </script>
+</body>
+</html>

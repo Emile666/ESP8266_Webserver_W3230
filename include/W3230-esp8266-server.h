@@ -8,11 +8,11 @@
 #include <TimeLib.h>
 #include <LittleFS.h>
 
-#define VERSION       "ESP8266_W3230_v012"
+#define VERSION       "ESP8266_W3230_v013"
 #define POLLPERIOD       (60) /* How often (in seconds) to poll for data which is used in the graph */
 #define ALLOCATED_RAM (30000) 
 
-#define BUFLEN          (100) /* Buffer length for UART input buffer */
+#define BUFLEN          (200) /* Buffer length for UART input buffer */
 #define MAXPARAMS        (19) /* Number of parameters in PAR menu */
 #define PROFILE_SIZE     (19) /* Number of values in a temp-time profile */
 #define MAXPROFILES       (6) /* Number of Profiles in temp. controller */

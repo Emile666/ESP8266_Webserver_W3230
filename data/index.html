@@ -1,113 +1,95 @@
-  <!DOCTYPE html><head>
-  <link rel="stylesheet" type="text/css" href="main.css"><title>ESP8266 Main Page</title></head><body>
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" type="text/css" href="main.css">
+  <title>W3230 Dashboard</title>
+  <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+</head>
+<body>
   <div class="wrapper">
     <div class="nav" id="nav">
       <a href="javascript:void(0)" class="close" onclick="closeNav()">&times;</a>
       <a href="/">Home</a>
-      <a href="/chart1.html">Chart T1</a>
-      <a href="/chart2.html">Chart T2</a>
-      <a href="/chart3.html">Chart States</a>
-      <a href="/page2">Change Parameters</a>
-      <a href="/page3">Change Profile 0</a>
-      <a href="/page4">Change Profile 1</a>
-      <a href="/page5">Change Profile 2</a>
-      <a href="/page6">Change Profile 3</a>
-      <a href="/page7">Change Profile 4</a>
-      <a href="/page8">Change Profile 5</a>
+      <a href="/settings.html?tab=0">Profiles</a>
+      <a href="/settings.html?tab=6">Parameters</a>
     </div>
     <span onclick="openNav()" class="open" id="open">&#9776;</span>
-    <div style="float:left; width:300px; height: 300px; text-align:center;">
-        <h3 style=text-align:center;font-size:200%%;>W3230</h3>
-        <h3 style=text-align:center;>Dashboard</h3>
-        <button id="Std">IDLE</button><BR>
-        <button id="SP">Setpoint</button>
-        %PLACEHOLDER1%
+
+    <div style="width:300px; text-align:center; margin: 0 auto;">
+      <h3 style="font-size:200%; margin-bottom:5px;">W3230</h3>
+      <div id="ver" style="font-size:14px; color:#555; font-weight:bold; margin-bottom:10px;">W3230 Ver: --</div>
+      <div id="Std" style="font-weight:bold; font-size:20px; margin:10px 0;">IDLE</div>
+      <div id="SP" style="color:green; font-weight:bold; font-size:20px; margin:10px 0;">Setpoint -- &deg;C</div>
+      <h4 style="color:#555; margin-bottom:15px;">Free RAM = <span id="ram">--</span> Bytes</h4>
+
+      <div id="chart_div1" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
+      <div id="chart_div2" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
+      <div id="chart_div3" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
     </div>
-    <div id="chart_div1" style="float:left; width:300px; height: 300px;"></div>
-    <div style="clear:both;"></div>
-    <div id="chart_div2" style="float:left; width:300px; height: 300px;"></div>
-    <div id="chart_div3" style="float:left; width:300px; height: 300px;"></div> 
-  </div>    
-  <script type='text/javascript' src='https://ajax.googleapis.com/ajax/libs/jquery/1.4.4/jquery.min.js'></script>
-  <script type='text/javascript' src='https://www.google.com/jsapi'></script>
-  <script type='text/javascript'>
-  $.ajaxSetup ({ 
-  // Disable caching of AJAX responses
-  cache: false 
-  });
-  var chart1;var chart2;var chart3;var data1;var data2;var data3;google.load('visualization', '1', {packages:['gauge']});
-  var button = document.getElementById('Std');
-  var butSp  = document.getElementById('SP');
-  const stdText = ["IDLE","Heating Delay","Cooling Delay","Now Heating","Now Cooling","No Cooling, T2 LOW","NO Heating, T2 High"];
-  google.setOnLoadCallback(initChart);
-  
-  function displayData1(cValue1) {
-	data1.setValue(0, 0, 'T1 \260C');
-	data1.setValue(0, 1, cValue1);
-	chart1.draw(data1, optionsTempC);}
-  
-  function displayData2(cValue2) {
-  data2.setValue(0, 0, 'T2 \260C');
-  data2.setValue(0, 1, cValue2);
-  chart2.draw(data2, optionsTempC);}
+  </div>
 
-  function displayData3(cValue3) {
-  data3.setValue(0, 0, 'OW \260C');
-  data3.setValue(0, 1, cValue3);
-  chart3.draw(data3, optionsTempC);}
+  <script>
+    google.charts.load('current', {'packages':['gauge']});
+    google.charts.setOnLoadCallback(initChart);
 
-  function displayData4(cValue4) {
-    button.style.backgroundColor = 'inherit';
-    button.style.border = 'none';
-    button.style.fontWeight = 'bold';
-    button.style.fontSize = '20px';
-	  if (cValue4 < 7) {
-		  button.innerText = stdText[cValue4];
-      if (cValue4 == 0) {
-        button.style.color = 'green';
-      } else if (cValue4 == 1 || cValue4 == 3 || cValue4 == 6) {
-        button.style.color = 'red';
-      } else {
-        button.style.color = 'blue';
-      }}}
+    let chart1, chart2, chart3, data1, data2, data3, formatter;
+    const stdText = ["IDLE", "Heating Delay", "Cooling Delay", "Now Heating", "Now Cooling", "No Cooling, T2 LOW", "NO Heating, T2 High"];
+    const optionsTempC = {
+      width: 250, height: 250,
+      redFrom: 35, redTo: 50,
+      yellowFrom: 30, yellowTo: 35,
+      majorTicks: ['0', '10', '20', '30', '40', '50'],
+      minorTicks: 5, min: 0, max: 50
+    };
 
-  function displayData5(cValue5) {
-  butSp.style.color = 'green';
-  butSp.style.backgroundColor = 'inherit';
-  butSp.style.border = 'none';
-  butSp.style.fontWeight = 'bold';
-  butSp.style.fontSize = '20px';
-  butSp.innerText = 'Setpoint ' + cValue5 + ' \260C';}
+    function drawGauge(chart, data, label, val) {
+      if (!chart) return;
+      data.setValue(0, 0, label);
+      data.setValue(0, 1, parseFloat(val) || 0);
+      formatter.format(data, 1);
+      chart.draw(data, optionsTempC);
+    }
 
-  function loadData() {var c1; var c2; var c3; var c4; var c5;
-  $.getJSON('/data.json', function(data) {
-  c1 = data.T1;
-  c2 = data.T2;
-  c4 = data.HeatCool;
-  c5 = data.SP;
-  c3 = data.OW1;
-  if(c1){displayData1(c1);}
-  if(c2){displayData2(c2);}
-  if(c3){displayData3(c3);}
-  if(c4){displayData4(c4);}
-  if(c5){displayData5(c5);}
-  });}
-  
-  function initChart() {
-  chart1 = new google.visualization.Gauge(document.getElementById('chart_div1'));  
-  data1 = google.visualization.arrayToDataTable([['Label', 'Value'],['T1 \260C', 35],]);
-  chart2 = new google.visualization.Gauge(document.getElementById('chart_div2'));  
-  data2 = google.visualization.arrayToDataTable([['Label', 'Value'],['T2 \260C', 35],]);
-  chart3 = new google.visualization.Gauge(document.getElementById('chart_div3'));  
-  data3 = google.visualization.arrayToDataTable([['Label', 'Value'],['OW \260C', 35],]);
-  optionsTempC = {width: 250, height: 250, redFrom: 35, redTo: 50,yellowFrom:30, yellowTo: 35, majorTicks: ['0', '10', '20', '30', '40', '50'], minorTicks: 5,min: 0, max: 50};
-  loadData();setInterval(loadData,1000);}
-  </script><script>
-  function openNav() {
-	document.getElementById("open").style.display = "none";
-	document.getElementById("nav").style.width = "100%%";}
-  function closeNav() {
-	document.getElementById("nav").style.width = "0";
-	document.getElementById("open").style.display = "block";
-  } </script>
-</body></html>
+    function upd() {
+      fetch('/data.json')
+        .then(r => r.json())
+        .then(d => {
+          if (d.T1 !== undefined) drawGauge(chart1, data1, 'T1 \u00B0C', d.T1);
+          if (d.T2 !== undefined) drawGauge(chart2, data2, 'T2 \u00B0C', d.T2);
+          if (d.OW1 !== undefined) drawGauge(chart3, data3, 'OW \u00B0C', d.OW1);
+          if (d.SP !== undefined) document.getElementById('SP').innerText = 'Setpoint ' + d.SP + ' \u00B0C';
+          if (d.RAM !== undefined) document.getElementById('ram').innerText = d.RAM;
+          if (d.VER !== undefined) document.getElementById('ver').innerText = d.VER;
+          let hc = parseInt(d.HeatCool);
+          let el = document.getElementById('Std');
+          if (hc >= 0 && hc < 7) {
+            el.innerText = stdText[hc];
+            el.style.color = (hc == 0) ? 'green' : ((hc == 1 || hc == 3 || hc == 6) ? 'red' : 'blue');
+          }
+        });
+    }
+
+    function initChart() {
+      chart1 = new google.visualization.Gauge(document.getElementById('chart_div1'));
+      data1 = google.visualization.arrayToDataTable([['Label', 'Value'], ['T1 \u00B0C', 0]]);
+      chart2 = new google.visualization.Gauge(document.getElementById('chart_div2'));
+      data2 = google.visualization.arrayToDataTable([['Label', 'Value'], ['T2 \u00B0C', 0]]);
+      chart3 = new google.visualization.Gauge(document.getElementById('chart_div3'));
+      data3 = google.visualization.arrayToDataTable([['Label', 'Value'], ['OW \u00B0C', 0]]);
+      formatter = new google.visualization.NumberFormat({pattern: '0.0'});
+      upd();
+      setInterval(upd, 1000);
+    }
+
+    function openNav() {
+      document.getElementById("open").style.display = "none";
+      document.getElementById("nav").style.width = "100%";
+    }
+    function closeNav() {
+      document.getElementById("nav").style.width = "0";
+      document.getElementById("open").style.display = "block";
+    }
+  </script>
+</body>
+</html>

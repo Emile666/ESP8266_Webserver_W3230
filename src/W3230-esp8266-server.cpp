@@ -1,15 +1,12 @@
 /********************************************************************************************
  * This is the ESP8266 Webserver for the W3230 temperature controller.
  ********************************************************************************************/
+#include <ArduinoOTA.h>
 #include "W3230-esp8266-server.h"
 #include <ESP8266WiFi.h>
 #include <NTPClient.h>
 #include <WiFiUdp.h>
 #include <algorithm>
-
-#include "Chart1_html.h"
-#include "Chart2_html.h"
-#include "Chart3_html.h"
 
 char rs232_buff[BUFLEN];
 byte rs232_idx = 0;
@@ -22,10 +19,12 @@ AsyncWebServer server(80);
 // Search for parameter in HTTP POST request
 const char* PARAM_INPUT_1 = "ssid";
 const char* PARAM_INPUT_2 = "pass";
+const char* PARAM_INPUT_3 = "host";
 
 //Variables to save values from HTML form
 String ssid;
 String pass;
+String hostname;
 
 struct wifis {
   String  name;
@@ -37,57 +36,50 @@ byte  numSsid;      // number of WiFi stations found (max. 20)
 // File paths to save input values permanently
 const char* ssidPath = "/ssid.txt";
 const char* passPath = "/pass.txt";
+const char* hostPath = "/host.txt";
 
 IPAddress localIP;
 IPAddress localGateway;
 IPAddress subnet(255, 255, 0, 0);
 
-uint16_t  pars[MAXPARAMS];                 // parameter values retrieved from temp controller
-uint16_t  prof[MAXPROFILES][PROFILE_SIZE]; // profile data values retrieved from temp controller
-uint16_t  count = 0;
-uint32_t  numberOfRows=0; // size of array
-uint32_t  timeKeeper=0;
-int16_t  *t1Data;
-int16_t  *t2Data;
-int8_t   *hcData;
-int16_t  *owData;
-uint32_t *timeStamp;
+int16_t   pars[MAXPARAMS];                 // parameter values retrieved from temp controller
+int16_t   prof[MAXPROFILES][PROFILE_SIZE]; // profile data values retrieved from temp controller
 boolean   restart = false;
 
 int16_t  t1,t2,ow;   // Temp1, Temp2, One-Wire Temp
 uint8_t  hc;         // heating/cooling
 uint16_t sp;         // Setpoint temp
+uint16_t pid_out;    // PID output value
+uint8_t  fan_ctrl;   // Fan control value
 uint32_t freeRAM;    // Amount of free RAM in bytes
+
+String w3230Ver = "--"; // Versie van de W3230 controller
 
 //----------------------------------------------------------------------------------
 // This is the setup() function for the ESP8266.
 //----------------------------------------------------------------------------------
 void setup(void)
 {
-  timeKeeper = millis();
   Serial.begin(57600);
 
-  initFS();
+  initFS(); // Init. File-System
 
   // Load values saved in LittleFS
   ssid = readFile(LittleFS, ssidPath);
   pass = readFile(LittleFS, passPath);
+  hostname = readFile(LittleFS, hostPath);
+  if (hostname == "") hostname = "W3230-01";
+
   Serial.print("Connecting to ");
   Serial.print(ssid);
-  Serial.print(" with password ");
+  Serial.print(" with ");
   Serial.println(pass);
 
   if (initWiFi())
   {
     normalWebPages();
-    allocateRam();
-    Serial.println("p0"); // send request for Profile 0 to temp. controller
-    Serial.println("p1"); // send request for Profile 1 to temp. controller
-    Serial.println("p2"); // send request for Profile 2 to temp. controller
-    Serial.println("p3"); // send request for Profile 3 to temp. controller
-    Serial.println("p4"); // send request for Profile 4 to temp. controller
-    Serial.println("p5"); // send request for Profile 5 to temp. controller
-    Serial.println("p6"); // send request for parameters to temp. controller
+    ArduinoOTA.setHostname(hostname.c_str()); // <-- Voeg toe
+    ArduinoOTA.begin();                       // <-- Voeg toe
   }
   else
   {
@@ -101,8 +93,41 @@ void setup(void)
   // GMT 0 = 0
   timeClient.setTimeOffset(3600);
   setSyncProvider(syncProvider); // Sync millis() with NTP-time
-  timeKeeper = millis() + (POLLPERIOD * 1000);
 } // setup()
+
+//----------------------------------------------------------------------------------
+// This function sends a number of commands to the W3230 temp. controller.
+// The W3230 responds by sending the parameter/profile list to the ESP8266.
+// The requests are sent every second, to avoid serial buffer overflows.
+//----------------------------------------------------------------------------------
+void sendCommands(void)
+{
+  static uint8_t  scStd = 0;
+  static uint32_t tk;
+  static uint8_t  pnr = 0;
+  char            s[10];
+
+  switch (scStd)
+  {
+    case 0: tk = millis() + 1000; // every second
+            if (pnr <= MAXPROFILES) {
+              sprintf(s, "p%d", pnr);
+            } else {
+              sprintf(s, "s0"); // Vraag versie op na p0..p6
+            }
+            Serial.println(s);    // send request for Profile 0 to temp. controller
+            scStd  = 1;           // delay 1 seconds 
+            break;
+    case 1: if (millis() >= tk)
+            { // request for next profile
+              if (++pnr > MAXPROFILES+1)
+                   scStd = 2;     // done
+              else scStd = 0;     // next profile
+            } // if
+            break;
+    default: break;               // remain here when everything is sent
+  } // switch
+} // sendCommands()
 
 //----------------------------------------------------------------------------------
 // This function executes a single command received via the UART.
@@ -139,15 +164,19 @@ uint8_t execute_single_command(char *s)
      // Every minute to the ESP8266 via the Serial Port.
      //--------------------------------------------------------
      case 'l':
-        hc  = num;                // current state of W3230
-        p   = strtok(&s[3],delim); // get the first temp.
-        t1  = atoi(p);
-        p   = strtok(NULL,delim);  // get the second temp.
-        t2  = atoi(p);
-        p   = strtok(NULL,delim);  // get the OW-temp.
-        ow  = atoi(p);
-        p   = strtok(NULL,delim);  // get the setpoint
-        sp  = atoi(p);
+        hc       = num;                // current state of W3230
+        p        = strtok(&s[3],delim); // get the first temp.
+        t1       = atoi(p);
+        p        = strtok(NULL,delim);  // get the second temp.
+        t2       = atoi(p);
+        p        = strtok(NULL,delim);  // get the OW-temp.
+        ow       = atoi(p);
+        p        = strtok(NULL,delim);  // get the setpoint
+        sp       = atoi(p);
+        p        = strtok(NULL,delim);  // get the pid_out value
+        pid_out  = atoi(p);
+        p        = strtok(NULL,delim);  // get the fan_ctrl value
+        fan_ctrl = atoi(p);
         break;
         
      //-------------------------------------------------------------------
@@ -158,26 +187,23 @@ uint8_t execute_single_command(char *s)
      // parameter data is also sent again and processed here.
      //-------------------------------------------------------------------
      case 'p':
+        i = 0;
+        p = strtok(&s[3],delim);  // start with first data-value
+        Serial.println(s);
         if (num < MAXPROFILES)   
         {  // One of the profiles
-           i = 0;
-           p = strtok(&s[3],delim);  // start with first data-value
-           prof[num][i++] = atoi(p); // store in profile
-           while (i < PROFILE_SIZE)
+           while ((i < PROFILE_SIZE) && (p != NULL))
            {  // save all other data-values
-              p              = strtok(NULL,delim);
               prof[num][i++] = atoi(p);
+              p              = strtok(NULL,delim);
            } // while
         } // if
         else if (num == MAXPROFILES)
         { // The parameter section
-           i = 0;
-           p = strtok(&s[3],delim);   // start with first data-value
-           pars[i++] = atoi(p);       // store in pars[]
-           while (i < PROFILE_SIZE)
+           while ((i < MAXPARAMS) && (p != NULL))
            {  // save all other data-values
-              p         = strtok(NULL,delim);
               pars[i++] = atoi(p);
+              p         = strtok(NULL,delim);
            } // while
         } // else if
         break;
@@ -185,7 +211,10 @@ uint8_t execute_single_command(char *s)
      case 's': // s0: get version info
         if (!num)
         {
-          Serial.println(VERSION);
+          // Sla "s0 " over als de W3230 daarmee begint, anders hele regel
+          if (strncmp(s, "s0 ", 3) == 0) w3230Ver = String(&s[3]);
+          else w3230Ver = String(s);
+          w3230Ver.trim(); // Verwijder eventuele \r of spaties
         } // if
         break;
      default: rval = 1; // ERR
@@ -198,6 +227,7 @@ uint8_t execute_single_command(char *s)
 // This is the main loop() function for the ESP8266.
 //----------------------------------------------------------------------------------
 void loop(void) {
+  ArduinoOTA.handle();
   if (restart){
     delay(5000);
     ESP.restart();
@@ -217,103 +247,11 @@ void loop(void) {
     } // if
     else rs232_idx = 0; // reset index
   } // if
+  else sendCommands(); // only sent commands when receive-buffer is empty
 
   freeRAM = system_get_free_heap_size();
 
-  //--------------------------------------
-  // Check if poll period has expired
-  //--------------------------------------
-  if (millis()>=timeKeeper)
-  { // Update timeKeeper with the latest time + poll period (multiply by 1000 as millis() is milliseconds)
-    timeKeeper = millis() + (POLLPERIOD * 1000);   
-    uint32_t currentTime = now();
-    if (count < numberOfRows)
-    {   // Update each row in the array until it is full
-        t1Data[count]    = t1;           // temp1_ntc
-        t2Data[count]    = t2;           // temp2_ntc
-        owData[count]    = ow;           // ow-temp.
-        hcData[count]    = hc;           // Heat/Cool
-        timeStamp[count] = currentTime;  //Current time
-        count++;
-    } // if
-    else
-	{	  // count >= numberOfRows
-      for (uint16_t i = 0; i<numberOfRows-1 ; i++)
-      {	// Cycle the array. Move everything forward by one and add the new values to the end
-        t1Data[i]    = t1Data[i+1];
-        t2Data[i]    = t2Data[i+1];
-        owData[i]    = owData[i+1];
-        hcData[i]    = hcData[i+1];
-        timeStamp[i] = timeStamp[i+1];
-      } // for i
-      t1Data[numberOfRows-1]    = t1;
-      t2Data[numberOfRows-1]    = t2;
-      owData[numberOfRows-1]    = ow;
-      hcData[numberOfRows-1]    = hc;
-      timeStamp[numberOfRows-1] = currentTime;
-    } // else
-  } // if
 } // loop()
-
-//----------------------------------------------------------------------------------
-// This function is a Helper function to convert UNIX time to a String.
-//----------------------------------------------------------------------------------
-void timeAndDate (time_t tt, String& htmlContent ){
- if (hour(tt) < 10) // Add leading-zero if hour is < 10.
-      htmlContent += ("0" + String(hour(tt))+ ":");
- else htmlContent += (String(hour(tt)) + ":");
- if (minute(tt) < 10)
-      htmlContent += ("0" + String(minute(tt)) + ":");
- else htmlContent += (String(minute(tt)) + ":");
- if (second(tt) < 10)
-      htmlContent += ("0" + String(second(tt)) + " ");
- else htmlContent += (String(second(tt)) + " ");
- if (day(tt) < 10)
-      htmlContent += ("0" + String(day(tt))+ "/");
- else htmlContent += (String(day(tt)) + "/");
- if (month(tt) < 10)
-      htmlContent += ("0" + String(month(tt))+ "/");
- else htmlContent += (String(month(tt)) + "/");
- htmlContent += (String(year(tt)));
-} // timeAndDate()
-
-//--------------------------------------------------------------------------------------
-// This function allocates sufficient RAM for the data from the temperature controller.
-//--------------------------------------------------------------------------------------
-void allocateRam(void)
-{
-  // We will allocate as much RAM as we can to track historical data. 
-  // The ALLOCATED_RAM is a safety margin for heap data. The ESP8266 needs at least 10 kB for
-  // its web-pages.
-
-  //Get free RAM in bytes
-  uint32_t free=system_get_free_heap_size() - ALLOCATED_RAM;
-  
-  // Divide the free RAM by the size of the variables used to store the data. 
-  // This will allow us to work out the maximum number of records we can store. 
-  // All while keeping some RAM free which is specified in ALLOCATED_RAM
-  numberOfRows = free / (sizeof(uint8_t)*45); // temp1 (2), temp2 (2), HorC (1), One (2), Time (4), each data-line in html (31), spare(3). 
-  
-  //re-declare the arrays with the number of elements
-  t1Data    = new int16_t  [numberOfRows];
-  t2Data    = new int16_t  [numberOfRows];
-  hcData    = new int8_t   [numberOfRows];
-  owData    = new int16_t  [numberOfRows];
-  timeStamp = new uint32_t [numberOfRows];
-
-  if ( t1Data==NULL || t2Data==NULL || hcData==NULL || owData==NULL || timeStamp==NULL)
-  {
-    numberOfRows=0;
-    Serial.println("Error in memory allocation!");
-  } // if
-  else
-  {
-    Serial.print("Allocated storage for ");
-    Serial.print(numberOfRows);
-    Serial.println(" data points.");
-  } // else
-  delay(2000);
-} // allocateRam()
 
 //----------------------------------------------------------------------------------
 // This function replaces the placeholder text in the html source with actual data.
@@ -336,153 +274,6 @@ String wifiMgrProcessor(const String& var)
   } // if
   return String();
 } // wifiMgrProcessor()
-
-//----------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding variables to the gauges on the main web-page.
-//----------------------------------------------------------------------------------
-String processor(const String& var)
-{
-  String html, html1;
-  
-  if (var == "PLACEHOLDER1")
-  {
-    //Here we loop through the data to place it into the html source code
-    html  = "<h3 style=text-align:center;>Free RAM = " + String(freeRAM) + " Bytes</h3>";
-    return html;
-  } // if
-  return String();
-} // processor()
-
-//--------------------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding actual data to the parameter input-boxes on the parameters web-page.
-//--------------------------------------------------------------------------------------------
-String paramProcessor(const String& var)
-{
-  if (strncmp(var.c_str(),"NR",2) == 0)
-  { // Parameter numbers are from NR114 until NR132
-     int8_t nr = atoi(var.substring(2).c_str()) - MAXPROFILES*PROFILE_SIZE;
-     if ((nr >= 0) && (nr < MAXPARAMS))
-        return String(pars[nr]);
-  } // if
-  return String();
-} // paramProcessor()
-
-//--------------------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding actual data to the parameter input-boxes on the parameters web-page.
-//--------------------------------------------------------------------------------------------
-String profileProcessor(const String& var)
-{
-  if (strncmp(var.c_str(),"NR",2) == 0)
-  { 
-     uint8_t nr    = atoi(var.substring(2).c_str());
-     uint8_t prNr  = (nr / PROFILE_SIZE); // Profile nr
-     uint8_t parNr = (nr % PROFILE_SIZE); // Number within profile
-     return String(prof[prNr][parNr]);
-  } // if
-  return String();
-} // profileProcessor()
-
-//----------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding variables to the Temp1 Chart.
-//----------------------------------------------------------------------------------
-String chart1Processor(const String& var)
-{
-	String html = "";
-	if (var == "PLACEHOLDER1")
-	{
-	    //Here we loop through the data to place it into the html source code
-		for (int i = 0; i< count ; i++)
-		{
-			html += ("[new Date(" + String(timeStamp[i]) +  "000)," + String(t1Data[i]*0.1) + "]");
-		    if (i < count-1) html += ",\n";
-		} // for i
-		return html;
-	} // if
-	else if (var == "PLACEHOLDER2")
-	{
-	    html = ("Number of readings=" + String(count) + "<BR>Max allowed readings=" + String(numberOfRows) + "<BR>");
-		//Display the data and time for first and last reading
-		html += ("<BR><BR>First reading at : ");
-		timeAndDate(timeStamp[0],html);    
-    if (count > 1)
-    {
-      html += ("<BR>Most recent reading : ");
-      timeAndDate(timeStamp[count-1],html);     
-    } // if
-		return html;
-	} // else
-	return String();
-} // chart1Processor()
-
-//----------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding variables to the Temp2 Chart.
-//----------------------------------------------------------------------------------
-String chart2Processor(const String& var)
-{
-	String html = "";
-	if (var == "PLACEHOLDER1")
-	{
-	    //Here we loop through the data to place it into the html source code
-		for (int i = 0; i< count ; i++)
-		{
-			html += ("[new Date(" + String(timeStamp[i]) +  "000)," + String(t2Data[i]*0.1) + "]");
-		    if (i < count-1) html += ",\n";
-		} // for i
-		return html;
-	} // if
-	else if (var == "PLACEHOLDER2")
-	{
-	    html = ("Number of readings=" + String(count) + "<BR>Max allowed readings=" + String(numberOfRows) + "<BR>");
-		//Display the data and time for first and last reading
-		html += ("<BR><BR>First reading at : ");
-		timeAndDate(timeStamp[0],html);    
-    if (count > 1)
-    {
-      html += ("<BR>Most recent reading : ");
-      timeAndDate(timeStamp[count-1],html);     
-    } // if
-		return html;
-	} // else
-	return String();
-} // chart2Processor()
-
-//----------------------------------------------------------------------------------
-// This function replaces the placeholder text in the html source with actual data.
-// It is used for adding variables to the Temp-OW Chart.
-//----------------------------------------------------------------------------------
-String chart3Processor(const String& var)
-{
-	String html = "";
-	if (var == "PLACEHOLDER1")
-	{
-	    //Here we loop through the data to place it into the html source code
-		for (int i = 0; i< count ; i++)
-		{
-			html += ("[new Date(" + String(timeStamp[i]) +  "000)," + String(hcData[i]) + "]");
-		    if (i < count-1) html += ",\n";
-		} // for i
-		return html;
-	} // if
-	else if (var == "PLACEHOLDER2")
-	{
-	    html = ("Number of readings=" + String(count) + "<BR>Max allowed readings=" + String(numberOfRows) + "<BR>");
-		//Display the data and time for first and last reading
-		html += ("<BR><BR>First reading at : ");
-		timeAndDate(timeStamp[0],html);    
-    if (count > 1)
-    {
-      html += ("<BR>Most recent reading : ");
-      timeAndDate(timeStamp[count-1],html);     
-    } // if
-		return html;
-	} // else
-	return String();
-} // chart3Processor()
 
 //----------------------------------------------------------------------------------
 // This function syncs the internal time with the time from the time-server.
@@ -511,7 +302,7 @@ void initFS(void)
 // This function reads a File from LittleFS.
 //----------------------------------------------------------------------------------
 String readFile(fs::FS &fs, const char * path){
-  Serial.printf("Reading file: %s\r\n", path);
+  Serial.printf("Reading: %s\r\n", path);
 
   File file = fs.open(path, "r");
   if(!file || file.isDirectory()){
@@ -533,7 +324,7 @@ String readFile(fs::FS &fs, const char * path){
 //----------------------------------------------------------------------------------
 void writeFile(fs::FS &fs, const char * path, const char * message)
 {
-  Serial.printf("Writing file: %s\r\n", path);
+  Serial.printf("Writing: %s\r\n", path);
 
   File file = fs.open(path, "w");
   if(!file){
@@ -559,13 +350,14 @@ bool initWiFi(void)
   } // if
 
   WiFi.mode(WIFI_STA);
+  WiFi.hostname(hostname);
   WiFi.begin(ssid.c_str(), pass.c_str());
   if (WiFi.waitForConnectResult() != WL_CONNECTED){
     Serial.println("WiFi Failed!");
     return false;
   } // if
   Serial.println();
-  Serial.print("WiFi Connected, IP Address: ");
+  Serial.print("IP Address: ");
   Serial.println(WiFi.localIP());
   return true;
 } // initWiFi()
@@ -586,130 +378,81 @@ void normalWebPages(void)
   // Send web page with input fields to client
   //---------------------------------------------
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request){
-    //request->send_P(200, "text/html", htmlPage1, processor);
-	request->send(LittleFS, "/index.html", "text/html", false, processor);
+	request->send(LittleFS, "/index.html", "text/html");
   });
 
   server.serveStatic("/", LittleFS, "/");
 
-  //-----------------------
-  // Parameters Page
-  //-----------------------
-  server.on("/page2", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/params.html", "text/html", false, paramProcessor);
+  //----------------------------------------------------
+  // 1. JSON met alle profielen (0..5) en parameters (6)
+  //----------------------------------------------------
+   server.on("/settings.json", HTTP_GET, [](AsyncWebServerRequest *request){
+    String json = "{\"prof\":[";
+    for (uint8_t p = 0; p < MAXPROFILES; p++) {
+      json += "[";
+      for (uint8_t i = 0; i < PROFILE_SIZE; i++) {
+        json += String(prof[p][i]);
+        if (i < PROFILE_SIZE - 1) json += ",";
+      }
+      json += "]";
+      if (p < MAXPROFILES - 1) json += ",";
+    }
+    json += "],\"pars\":[";
+    for (uint8_t i = 0; i < MAXPARAMS; i++) {
+      json += String(pars[i]);
+      if (i < MAXPARAMS - 1) json += ",";
+    }
+    json += "]}";
+    request->send(200, "application/json", json);
   });
 
-  //-----------------------
-  // Profile Pr0 Page
-  //-----------------------
-  server.on("/page3", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile0.html", "text/html", false, profileProcessor);
+  //---------------------------------------------
+  // 2. Ontvang een gewijzigde waarde op achtergrond (/set?nr=15&val=200)
+  //---------------------------------------------
+  server.on("/set", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (request->hasParam("nr") && request->hasParam("val")) {
+      int i = request->getParam("nr")->value().toInt();
+      int16_t parVal = request->getParam("val")->value().toInt();
+      if (i >= 0 && i < TOTALPARS) {
+        uint8_t prNr  = i / PROFILE_SIZE;
+        uint8_t parNr = i % PROFILE_SIZE;
+        int16_t oldVal = (i < PROFILE_SIZE * MAXPROFILES) ? prof[prNr][parNr] : pars[parNr];
+        if (oldVal != parVal) {
+          Serial.print("v");
+          Serial.print(i);
+          Serial.print("=");
+          Serial.println(parVal);
+          if (i < PROFILE_SIZE * MAXPROFILES) prof[prNr][parNr] = parVal;
+          else pars[parNr] = parVal;
+        }
+      }
+    }
+    request->send(204);
   });
 
-  //-----------------------
-  // Profile Pr1 Page
-  //-----------------------
-  server.on("/page4", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile1.html", "text/html", false, profileProcessor);
-  });
-
-  //-----------------------
-  // Profile Pr2 Page
-  //-----------------------
-  server.on("/page5", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile2.html", "text/html", false, profileProcessor);
-  });
-
-  //-----------------------
-  // Profile Pr3 Page
-  //-----------------------
-  server.on("/page6", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile3.html", "text/html", false, profileProcessor);
-  });
-
-  //-----------------------
-  // Profile Pr4 Page
-  //-----------------------
-  server.on("/page7", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile4.html", "text/html", false, profileProcessor);
-  });
-
-  //-----------------------
-  // Profile Pr5 Page
-  //-----------------------
-  server.on("/page8", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->send(LittleFS, "/profile5.html", "text/html", false, profileProcessor);
-  });
-
-  //-----------------------
+   //-----------------------
   // /data.json Page
   //-----------------------
   server.on("/data.json", HTTP_GET, [](AsyncWebServerRequest *request){
     String html;
-    html  = ("{\"T1\":\"" + String(t1*0.1)  + "\",\"T2\":\""   + String(t2*0.1) + "\",\"HeatCool\":\"" + String(hc) + "\",");
-    html += ("\"SP\":\"" + String(sp*0.1) + "\",\"OW1\":\"" + String(ow*0.1) + "\"}");
-    request->send_P(200, "application/json", html.c_str());
+    html  = "{\"T1\":\"" + String(t1*0.1) + "\",\"T2\":\"" + String(t2*0.1) + "\",\"HeatCool\":\"" + String(hc) + "\",";
+    html += "\"SP\":\"" + String(sp*0.1) + "\",\"OW1\":\"" + String(ow*0.1) + "\",\"RAM\":\"" + String(freeRAM) + "\",";
+    html += "\"VER\":\"" + w3230Ver + "\"}";
+    request->send(200, "application/json", html);
   });
 
-  //-----------------------
-  // /chart1.html Page
-  //-----------------------
-  server.on("/chart1.html", HTTP_GET, [](AsyncWebServerRequest *request)
-  {
-    request->send_P(200, "text/html", chart1_html, chart1Processor);
+  server.on("/test", HTTP_GET, [](AsyncWebServerRequest *request){
+    if (request->hasParam("cmd")) {
+      String cmd = request->getParam("cmd")->value();
+      char buf[BUFLEN];
+      cmd.toCharArray(buf, sizeof(buf));
+      uint8_t res = execute_single_command(buf);
+      request->send(200, "text/plain", "Uitgevoerd: " + cmd + " (result=" + String(res) + ")");
+    } else {
+      request->send(400, "text/plain", "Gebruik: /test?cmd=...");
+    }
   });
   
-  //-----------------------
-  // /chart2.html Page
-  //-----------------------
-  server.on("/chart2.html", HTTP_GET, [](AsyncWebServerRequest *request)
-  {
-    request->send_P(200, "text/html", chart2_html, chart2Processor);
-  });
-
-  //-----------------------
-  // /chart3.html Page
-  //-----------------------
-  server.on("/chart3.html", HTTP_GET, [](AsyncWebServerRequest *request)
-  {
-    request->send_P(200, "text/html", chart3_html, chart3Processor);
-  });
-
-  // Send a GET request to <ESP_IP>/get?input1=<inputMessage>
-  server.on("/get", HTTP_GET, [] (AsyncWebServerRequest *request) {
-    String  inputMessage;
-    String  inputParam;
-    String  parName;
-    int     i = 0;
-    int16_t oldVal;
-
-    while (i < TOTALPARS)
-    { // GET input value on <ESP_IP>/get?inputx=<inputMessage>
-      parName = "nr" + String(i);
-      uint8_t prNr    = (i / PROFILE_SIZE); // Profile nr, 6 = parameters
-      uint8_t parNr   = (i % PROFILE_SIZE); // Number within profile
-      if (request->hasParam(parName)) 
-      {
-        int16_t parVal = request->getParam(parName)->value().toInt();
-        inputMessage   = "v" + String(i) + "=" + String(parVal); // value
-        if (i < PROFILE_SIZE*MAXPROFILES)
-        { // One of the Profile parameters
-          oldVal = prof[prNr][parNr];
-          if (oldVal != parVal) Serial.println(inputMessage);
-          prof[prNr][parNr] = parVal;
-        } // if
-        else 
-        { // One of the Parameters
-          oldVal = pars[parNr];
-          if (oldVal != parVal) Serial.println(inputMessage);
-          pars[parNr] = parVal;
-        } // else
-      } // if
-      i++;
-    } // while    
-    request->send(LittleFS, "/index.html", "text/html", false, processor); // Back to Home Page
-  });
-
   server.onNotFound(notFound);
   server.begin();
   Serial.println("HTTP Server started");
@@ -787,11 +530,20 @@ void APPages(void)
             // Write file to save value
             writeFile(LittleFS, passPath, pass.c_str());
           } // if
+          if (p->name() == PARAM_INPUT_3) 
+          {
+            hostname = p->value().c_str();
+            Serial.print("Hostname set to: ");
+            if (hostname == "") hostname = "W3230-01"; // <-- Veilige fallback
+            Serial.println(hostname);
+            // Write file to save value
+            writeFile(LittleFS, hostPath, hostname.c_str());
+          } // if
           //Serial.printf("POST[%s]: %s\n", p->name().c_str(), p->value().c_str());
         } // if
       } // for i
       restart = true;
-      request->send(200, "text/plain", "Done. ESP will restart, connect to your router and check IP address.");
+      request->send(200, "text/plain", "Done. ESP8266 restarting.");
     }); // server.on()
     server.begin();
 } // APPages()
