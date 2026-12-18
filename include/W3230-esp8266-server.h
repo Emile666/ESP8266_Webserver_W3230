@@ -4,9 +4,10 @@
 #include <Arduino.h>
 #include <ESPAsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+#include <AsyncMqttClient.h>
 #include <LittleFS.h>
 
-#define VERSION       "esp8266-W3230-V0.15"
+#define VERSION       "esp8266-W3230-V0.16"
 
 #define BUFLEN          (200) /* Buffer length for UART input buffer */
 #define MAXPARAMS        (19) /* Number of parameters in PAR menu */
@@ -24,5 +25,12 @@ bool    initWiFi(void);
 void    notFound(AsyncWebServerRequest *request);
 void    normalWebPages(void);
 void    APPages(void);
+
+void    connectToMqtt(void);
+void    publishW3230Data(void);
+void    publishW3230Info(void);
+void    onMqttConnect(bool sessionPresent);
+void    onMqttDisconnect(AsyncMqttClientDisconnectReason reason);
+void    onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total);
 
 #endif

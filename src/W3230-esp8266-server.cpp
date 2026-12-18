@@ -1,8 +1,9 @@
 /********************************************************************************************
- * This is the ESP8266 Webserver for the W3230 temperature controller.
+ * This is the ESP8266 Webserver and MQTT client for the W3230 temperature controller.
  ********************************************************************************************/
 #include <ArduinoOTA.h>
-#include <PubSubClient.h>
+#include <Ticker.h>
+#include <AsyncMqttClient.h>
 #include "W3230-esp8266-server.h"
 #include <ESP8266WiFi.h>
 #include <algorithm>
@@ -10,11 +11,14 @@
 char rs232_buff[BUFLEN];
 byte rs232_idx = 0;
 
-// MQTT Client setup
-WiFiClient   espClient;
-PubSubClient mqttClient(espClient);
+// Async MQTT Client setup
+AsyncMqttClient mqttClient;
+Ticker          mqttReconnectTimer;
+char            willTopic[64];
+Ticker          mqttPublishTimer;
+uint8_t         mqttStep = 0;
 
-AsyncWebServer server(80); // Webserver setup
+AsyncWebServer  server(80); // Webserver setup
 
 // Search for parameter in HTTP POST request
 const char* PARAM_INPUT_1 = "ssid";
@@ -60,133 +64,131 @@ uint16_t sp;         // Setpoint temp
 uint16_t pid_out;    // PID output value
 uint8_t  fan_ctrl;   // Fan control value
 uint32_t freeRAM;    // Amount of free RAM in bytes
-uint32_t lastMqttReconnectAttempt = 0;
-uint8_t  mqttPublishStep = 0;  // 0 = ready/wait, 1..7 = status, 8..11 = info
-uint32_t lastMqttStepTime = 0;
-uint32_t lastWebRequestTime = 0;
-bool     sendInfoAfterStatus = false;
 
 String w3230Ver = "--"; // W3230 controller version
 
-// Function is called when an 'l' response is received from the W3230
+//----------------------------------------------------------------------------------
+// Async MQTT functions
+//----------------------------------------------------------------------------------
+void connectToMqtt(void) 
+{
+  if (WiFi.status() == WL_CONNECTED && mqttServer != "") 
+  {
+    Serial.println("Connecting to MQTT...");
+    mqttClient.connect();
+  } // if
+} // connectToMqtt()
+
+void sendNextMqttStep(void)
+{
+  if (!mqttClient.connected()) { mqttStep = 0; return; }
+  char topic[64];
+  char val[24];
+
+  switch (++mqttStep)
+  {
+    case 1:
+      snprintf(topic, sizeof(topic), "%s/status/T1", hostname.c_str());
+      snprintf(val, sizeof(val), "%.1f", t1 * 0.1);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 2:
+      snprintf(topic, sizeof(topic), "%s/status/T2", hostname.c_str());
+      snprintf(val, sizeof(val), "%.1f", t2 * 0.1);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 3:
+      snprintf(topic, sizeof(topic), "%s/status/OW1", hostname.c_str());
+      snprintf(val, sizeof(val), "%.1f", ow * 0.1);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 4:
+      snprintf(topic, sizeof(topic), "%s/status/sp", hostname.c_str());
+      snprintf(val, sizeof(val), "%.1f", sp * 0.1);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 5:
+      snprintf(topic, sizeof(topic), "%s/status/std", hostname.c_str());
+      snprintf(val, sizeof(val), "%d", hc);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 6:
+      snprintf(topic, sizeof(topic), "%s/status/pid-out", hostname.c_str());
+      snprintf(val, sizeof(val), "%d", pid_out);
+      mqttClient.publish(topic, 0, false, val);
+      break;
+    case 7:
+      snprintf(topic, sizeof(topic), "%s/status/fan", hostname.c_str());
+      snprintf(val, sizeof(val), "%d", fan_ctrl);
+      mqttClient.publish(topic, 0, false, val);
+      mqttStep = 0;
+      mqttPublishTimer.detach();
+      break;
+  }
+}
+
 void publishW3230Data(void) 
 {
   if (!mqttClient.connected()) return;
-  mqttPublishStep  = 1;     // Start a sequence of 7 messages
-  lastMqttStepTime = 0;     // Send the first message (T1) as soon as web is idle
+  mqttStep = 0;
+  sendNextMqttStep(); // Stuur T1 direct
+  mqttPublishTimer.attach_ms(100, sendNextMqttStep); // Rest elke 100 ms (klaar in 0,6 sec)
 } // publishW3230Data()
 
-void publishW3230Info() {
+void publishW3230Info(void) 
+{
   if (!mqttClient.connected()) return;
-  if (mqttPublishStep == 0)
+  char topic[64];
+  char val[48];
+
+  snprintf(topic, sizeof(topic), "%s/info/name", hostname.c_str());
+  mqttClient.publish(topic, 0, true, hostname.c_str());
+
+  snprintf(topic, sizeof(topic), "%s/info/ip", hostname.c_str());
+  snprintf(val, sizeof(val), "%s", WiFi.localIP().toString().c_str());
+  mqttClient.publish(topic, 0, true, val);
+
+  snprintf(topic, sizeof(topic), "%s/info/espver", hostname.c_str());
+  mqttClient.publish(topic, 0, true, VERSION);
+
+  if (w3230Ver != "--" && w3230Ver.startsWith("W3230")) 
   {
-    mqttPublishStep = 8;
-    lastMqttStepTime = 0;
+    snprintf(topic, sizeof(topic), "%s/info/stmver", hostname.c_str());
+    mqttClient.publish(topic, 0, true, w3230Ver.c_str());
   } // if
-  else sendInfoAfterStatus = true;
 } // publishW3230Info()
 
-// Sends 1 value every 250 ms without delay(), pausing briefly during web requests
-void handleMqttPublishQueue() {
-  if (mqttPublishStep == 0 || !mqttClient.connected()) return;
-  if (millis() - lastWebRequestTime < 400) return;
+void onMqttConnect(bool sessionPresent) 
+{
+  Serial.println("MQTT connected");
+  mqttReconnectTimer.detach();
 
-  if (millis() - lastMqttStepTime >= 250) 
+  mqttClient.publish(willTopic, 0, true, "true");
+
+  char subTopic[64];
+  snprintf(subTopic, sizeof(subTopic), "%s/set/sp", hostname.c_str());
+  mqttClient.subscribe(subTopic, 0);
+
+  publishW3230Info();
+} // onMqttConnect()
+
+void onMqttDisconnect(AsyncMqttClientDisconnectReason reason) 
+{
+  Serial.print("MQTT disconnected, reason=");
+  Serial.println((int)reason);
+  if (WiFi.isConnected()) 
   {
-    lastMqttStepTime = millis();
-    char topic[64] = "";
-    char val[48]   = "";
-    bool retained  = false;
-
-    switch (mqttPublishStep) 
-    {
-      case 1: // STATUS 1 - 7
-        snprintf(topic, sizeof(topic), "%s/status/T1", hostname.c_str());
-        snprintf(val, sizeof(val), "%.1f", t1 * 0.1);
-        mqttPublishStep = 2;
-        break;
-      case 2:
-        snprintf(topic, sizeof(topic), "%s/status/T2", hostname.c_str());
-        snprintf(val, sizeof(val), "%.1f", t2 * 0.1);
-        mqttPublishStep = 3;
-        break;
-      case 3:
-        snprintf(topic, sizeof(topic), "%s/status/OW1", hostname.c_str());
-        snprintf(val, sizeof(val), "%.1f", ow * 0.1);
-        mqttPublishStep = 4;
-        break;
-      case 4:
-        snprintf(topic, sizeof(topic), "%s/status/sp", hostname.c_str());
-        snprintf(val, sizeof(val), "%.1f", sp * 0.1);
-        mqttPublishStep = 5;
-        break;
-      case 5:
-        snprintf(topic, sizeof(topic), "%s/status/std", hostname.c_str());
-        snprintf(val, sizeof(val), "%d", hc);
-        mqttPublishStep = 6;
-        break;
-      case 6:
-        snprintf(topic, sizeof(topic), "%s/status/pid-out", hostname.c_str());
-        snprintf(val, sizeof(val), "%d", pid_out);
-        mqttPublishStep = 7;
-        break;
-      case 7:
-        snprintf(topic, sizeof(topic), "%s/status/fan", hostname.c_str());
-        snprintf(val, sizeof(val), "%d", fan_ctrl);
-        if (sendInfoAfterStatus)
-        {
-          sendInfoAfterStatus = false;
-          mqttPublishStep = 8;
-        } // if
-        else 
-        {
-          mqttPublishStep = 0;
-        } // else
-        break;
-      case 8: // INFO 8 - 11: retained
-        snprintf(topic, sizeof(topic), "%s/info/name", hostname.c_str());
-        snprintf(val, sizeof(val), "%s", hostname.c_str());
-        retained = true;
-        mqttPublishStep = 9;
-        break;
-      case 9:
-        snprintf(topic, sizeof(topic), "%s/info/ip", hostname.c_str());
-        snprintf(val, sizeof(val), "%s", WiFi.localIP().toString().c_str());
-        retained = true;
-        mqttPublishStep = 10;
-        break;
-      case 10:
-        snprintf(topic, sizeof(topic), "%s/info/espver", hostname.c_str());
-        snprintf(val, sizeof(val), "%s", VERSION);
-        retained = true;
-        mqttPublishStep = 11;
-        break;
-      case 11:
-        if (w3230Ver != "--" && w3230Ver.startsWith("W3230")) 
-        {
-          snprintf(topic, sizeof(topic), "%s/info/stmver", hostname.c_str());
-          snprintf(val, sizeof(val), "%s", w3230Ver.c_str());
-          retained = true;
-        } // if 
-        mqttPublishStep = 0;
-        break;
-      default:
-        break;
-    } // switch
-    if ((topic[0] != '\0') && (val[0] != '\0'))
-    {
-      mqttClient.publish(topic, val, retained);
-    }
-  } // if millis()
-} // handleMqttPublishQueue()
+    mqttReconnectTimer.once(5, connectToMqtt);
+  } // if
+} // onMqttDisconnect()
 
 // Receives incoming MQTT commands (such as a new setpoint)
-void mqttCallback(char* topic, byte* payload, unsigned int length) 
+void onMqttMessage(char* topic, char* payload, AsyncMqttClientMessageProperties properties, size_t len, size_t index, size_t total) 
 {
   char msg[16] = "";
-  unsigned int copyLen = (length < sizeof(msg) - 1) ? length : sizeof(msg) - 1;
+    size_t copyLen = (len < sizeof(msg) - 1) ? len : sizeof(msg) - 1;
   memcpy(msg, payload, copyLen);
-  msg[copyLen] = '\0';
+  msg[copyLen] = '\0'; // Null-terminate the message
 
   char expectedTopic[64];
   snprintf(expectedTopic, sizeof(expectedTopic), "%s/set/sp", hostname.c_str());
@@ -211,10 +213,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int length)
       char valStr[16];
       snprintf(stateTopic, sizeof(stateTopic), "%s/status/sp", hostname.c_str());
       snprintf(valStr, sizeof(valStr), "%.1f", sp * 0.1);
-      mqttClient.publish(stateTopic, valStr);
+      mqttClient.publish(stateTopic, 0, false, valStr);
     } // if
   } // if
-} // mqttCallback()
+} // onMqttMessage()
 
 //----------------------------------------------------------------------------------
 // This is the setup() function for the ESP8266.
@@ -244,22 +246,31 @@ void setup(void)
 
   if (mqttServer != "") 
   {
+    snprintf(willTopic, sizeof(willTopic), "%s/online", hostname.c_str());
+    mqttClient.onConnect(onMqttConnect);
+    mqttClient.onDisconnect(onMqttDisconnect);
+    mqttClient.onMessage(onMqttMessage);
     mqttClient.setServer(mqttServer.c_str(), mqttPort.toInt());
-    mqttClient.setCallback(mqttCallback); 
-    mqttClient.setSocketTimeout(2);
+    mqttClient.setClientId(hostname.c_str());
     mqttClient.setKeepAlive(30);
+    mqttClient.setWill(willTopic, 0, true, "false");
+    if (mqttUser != "") 
+    {
+      mqttClient.setCredentials(mqttUser.c_str(), mqttPass.c_str());
+    } // if
   } // if
 
   if (initWiFi())
   {
     normalWebPages();
     ArduinoOTA.setHostname(hostname.c_str());
-    ArduinoOTA.begin();                      
+    ArduinoOTA.begin();   
+    connectToMqtt(); // Connect to MQTT broker if configured                   
   } // if
   else
   {
     APPages();
-  } // if
+  } // else
   configTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "nl.pool.ntp.org");
 } // setup()
 
@@ -332,7 +343,7 @@ uint8_t execute_single_command(char *s)
 
      //--------------------------------------------------------
      // The data from the W3230 Temperature Controller is sent
-     // Every minute to the ESP8266 via the Serial Port.
+     // Every 10 seconds to the ESP8266 via the Serial Port.
      //--------------------------------------------------------
      case 'l':
         if (strlen(s) < 4) return 1;
@@ -430,52 +441,11 @@ void loop(void)
   } // if
   else sendCommands(); // only sent commands when receive-buffer is empty
 
-  // MQTT maintenance (only when a server is configured and WiFi is connected)
-  if (WiFi.status() == WL_CONNECTED && mqttServer != "") 
-  {
-    if (!mqttClient.connected()) 
-    {
-      unsigned long now = millis();
-      if ((now - lastMqttReconnectAttempt > 15000) && (now - lastWebRequestTime >= 400)) 
-      { // Retry every 15 seconds
-        lastMqttReconnectAttempt = now;
-        Serial.print("MQTT ");
-        char willTopic[64];
-        snprintf(willTopic, sizeof(willTopic), "%s/online", hostname.c_str());
-        bool connected = false;
-        if (mqttUser != "") {
-          connected = mqttClient.connect(hostname.c_str(), mqttUser.c_str(), mqttPass.c_str(), willTopic, 0, true, "false");
-        } else {
-          connected = mqttClient.connect(hostname.c_str(), willTopic, 0, true, "false");
-        } // else
-        if (connected) 
-        {
-          lastMqttReconnectAttempt = 0;
-          mqttClient.publish(willTopic, "true", true);
-
-          char subTopic[64];
-          snprintf(subTopic, sizeof(subTopic), "%s/set/sp", hostname.c_str());
-          mqttClient.subscribe(subTopic);
-          publishW3230Info();
-          Serial.println("connected");
-        }
-        else 
-        {
-          Serial.print("failed, rc=");
-          Serial.println(mqttClient.state());
-        } // else
-      } // if
-    } else {
-      mqttClient.loop();
-      handleMqttPublishQueue();
-    } // else
-  } // if WiFi connected and MQTT server set
   freeRAM = system_get_free_heap_size();
 } // loop()
 
 //----------------------------------------------------------------------------------
 // This function replaces the placeholder text in the html source with actual data.
-// It is used for adding variables to the gauges on the main web-page.
 //----------------------------------------------------------------------------------
 String wifiMgrProcessor(const String& var)
 {
@@ -592,8 +562,7 @@ void normalWebPages(void)
   // Send web page with input fields to client
   //---------------------------------------------
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request){
-  lastWebRequestTime = millis();
-	request->send(LittleFS, "/index.html", "text/html");
+	  request->send(LittleFS, "/index.html", "text/html");
   });
 
   server.serveStatic("/", LittleFS, "/");
@@ -602,7 +571,6 @@ void normalWebPages(void)
   // 1. JSON with all Profiles (0..5) and Parameters (6)
   //----------------------------------------------------
    server.on("/settings.json", HTTP_GET, [](AsyncWebServerRequest *request){
-    lastWebRequestTime = millis();
     String json;
     json.reserve(600);
     json = "{\"prof\":[";
@@ -632,7 +600,6 @@ void normalWebPages(void)
   //---------------------------------------------
   server.on("/set", HTTP_GET, [](AsyncWebServerRequest *request)
   {
-    lastWebRequestTime = millis();
     if (request->hasParam("nr") && request->hasParam("val")) 
     {
       int i = request->getParam("nr")->value().toInt();
@@ -661,7 +628,6 @@ void normalWebPages(void)
   //-----------------------
   server.on("/data.json", HTTP_GET, [](AsyncWebServerRequest *request)
   {
-    lastWebRequestTime = millis();
     char json[256];
     snprintf(json, sizeof(json),
       "{\"NAME\":\"%s\",\"T1\":\"%.1f\",\"T2\":\"%.1f\",\"HeatCool\":\"%d\","
@@ -671,12 +637,10 @@ void normalWebPages(void)
       freeRAM, pid_out, fan_ctrl, VERSION, w3230Ver.c_str()
     );
     request->send(200, "application/json", json);
-
   }); // server.on()
 
   server.on("/test", HTTP_GET, [](AsyncWebServerRequest *request)
   {
-    lastWebRequestTime = millis();
     if (request->hasParam("cmd")) 
     {
       String cmd = request->getParam("cmd")->value();
@@ -694,7 +658,6 @@ void normalWebPages(void)
   // Make sure the form also works with the IP-address
   server.on("/", HTTP_POST, [](AsyncWebServerRequest *request) 
   {
-    lastWebRequestTime = millis();
     int params = request->params();
     for (int i = 0; i < params; i++) 
     {
