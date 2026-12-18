@@ -64,7 +64,7 @@ input[type=submit]:hover {
   background-color: #1282A2;
 }
 
-input[type=text], input[type=number], select {
+input[type=text], input[type=number], input[type=password], select {
   width: 50%;
   padding: 12px 20px;
   margin: 18px;
@@ -107,3 +107,33 @@ button {
 .button-off:hover {
   background-color: #252524;
 } 
+
+.mqtt-kader {
+  border: 2px solid #007bff; /* Zelfde kleur als je knop voor een rustig geheel */
+  border-radius: 8px;
+  padding: 15px;
+  margin-top: 20px;
+  margin-bottom: 20px;
+  background-color: #f8f9fa; /* Lichtgrijze achtergrond om het blok te onderscheiden */
+  text-align: left;
+}
+
+.mqtt-kader legend {
+  font-weight: bold;
+  color: #007bff;
+  padding: 0 8px;
+  font-size: 0.95em;
+}
+
+.mqtt-kader label {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.9em;
+  color: #333;
+}
+
+.mqtt-kader input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+}

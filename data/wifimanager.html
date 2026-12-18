@@ -21,6 +21,21 @@
             <input type="text" id ="pass" name="pass"><br>
             <label for="host">Hostnaam</label>
             <input type="text" id="host" name="host" value="W3230-01">
+            <fieldset class="mqtt-kader">
+              <legend>MQTT Settings</legend>
+              
+              <label for="mqtt_server">MQTT Broker IP</label>
+              <input type="text" id="mqtt_server" name="mqtt_server" placeholder="bijv. 192.168.1.50">
+
+              <label for="mqtt_port">Port</label>
+              <input type="number" id="mqtt_port" name="mqtt_port" value="1883">
+
+              <label for="mqtt_user">Username</label>
+              <input type="text" id="mqtt_user" name="mqtt_user" value="mqttuser">
+
+              <label for="mqtt_pass">Password</label>
+              <input type="password" id="mqtt_pass" name="mqtt_pass" placeholder="mqttpass">
+            </fieldset>
             <input type ="submit" value ="Submit">
           </p>
         </form>

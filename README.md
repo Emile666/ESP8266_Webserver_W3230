@@ -17,4 +17,8 @@ Software Development Environment
 
 In order to program the ESP8266, you need to have a ESP8266 programmer with two switches added, one for Reset and one for Program (connected to GPIO0).
 
+Versions
+--------
 
+2) This version has both MQTT and webserver running, but webserver is ASync and MQTT is not: esp8266-W3230-V0.15 and W3230-stm8s105c6 V0.17
+1) This version has a finished and working webserver: esp8266-W3230-V0.14 and W3230-stm8s105c6 V0.16

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" type="text/css" href="main.css">
   <title>W3230 Dashboard</title>
-  <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
 </head>
 <body>
   <div class="wrapper">
@@ -17,56 +17,45 @@
     <span onclick="openNav()" class="open" id="open">&#9776;</span>
 
     <div style="width:300px; text-align:center; margin: 0 auto;">
-      <h3 style="font-size:200%; margin-bottom:5px;">W3230</h3>
+      <h3 id="device-name" style="font-size:200%; margin-bottom:5px;">W3230</h3>
       <div id="espver" style="font-size:14px; color:#555; font-weight:bold; margin-bottom:2px;">ESP01 Ver: --</div>
       <div id="ver" style="font-size:14px; color:#555; font-weight:bold; margin-bottom:10px;">W3230 Ver: --</div>
-      <div id="Std" style="font-weight:bold; font-size:20px; margin:10px 0;">IDLE</div>
-      <div id="SP" style="color:green; font-weight:bold; font-size:20px; margin:10px 0;">Setpoint -- &deg;C</div>
-      <div id="pid" style="font-weight:bold; font-size:16px; color:#333; margin:6px 0;">PID Output: -- %</div>
-      <div id="fan" style="font-weight:bold; font-size:16px; color:#555; margin:6px 0;">Fan Control: --</div>
-      <h4 style="color:#555; margin-bottom:15px;">Free RAM = <span id="ram">--</span> Bytes</h4>
 
-      <div id="chart_div1" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
-      <div id="chart_div2" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
-      <div id="chart_div3" style="width:250px; height:250px; margin: 0 auto 10px auto;"></div>
+      <!-- Border with all 7 status- en temperaturevalues -->
+      <div style="border: 2px solid #ccc; border-radius: 8px; padding: 12px 16px; margin: 12px 0; background-color: #f9f9f9;">
+        <div style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">Status: <span id="Std" style="color:#333;">IDLE</span></div>
+        <div id="SP" style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">Setpoint: -- &deg;C</div>
+        <div id="T1" style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">Temp1: -- &deg;C</div>
+        <div id="T2" style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">Temp2: -- &deg;C</div>
+        <div id="OW1" style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">Tow: -- &deg;C</div>
+        <div id="pid" style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">PID Output: -- %</div>
+        <div style="font-weight:bold; font-size:16px; color:#333; margin:8px 0;">FAN status: <span id="fan" style="color:#555;">--</span></div>
+      </div>
+
+      <h4 style="color:#555; margin-top:15px;">Free RAM = <span id="ram">--</span> Bytes</h4>
     </div>
   </div>
 
   <script>
-    google.charts.load('current', {'packages':['gauge']});
-    google.charts.setOnLoadCallback(initChart);
-
-    let chart1, chart2, chart3, data1, data2, data3, formatter;
     const stdText = ["IDLE", "Heating Delay", "Cooling Delay", "Now Heating", "Now Cooling", "No Cooling, T2 LOW", "NO Heating, T2 High"];
-    const optionsTempC = {
-      width: 250, height: 250,
-      redFrom: 35, redTo: 50,
-      yellowFrom: 30, yellowTo: 35,
-      majorTicks: ['0', '10', '20', '30', '40', '50'],
-      minorTicks: 5, min: 0, max: 50
-    };
-
-    function drawGauge(chart, data, label, val) {
-      if (!chart) return;
-      data.setValue(0, 0, label);
-      data.setValue(0, 1, parseFloat(val) || 0);
-      formatter.format(data, 1);
-      chart.draw(data, optionsTempC);
-    }
 
     function upd() {
       fetch('/data.json')
         .then(r => r.json())
         .then(d => {
-          if (d.T1 !== undefined) drawGauge(chart1, data1, 'T1 \u00B0C', d.T1);
-          if (d.T2 !== undefined) drawGauge(chart2, data2, 'T2 \u00B0C', d.T2);
-          if (d.OW1 !== undefined) drawGauge(chart3, data3, 'OW \u00B0C', d.OW1);
-          if (d.SP !== undefined) document.getElementById('SP').innerText = 'Setpoint ' + d.SP + ' \u00B0C';
+          if (d.NAME !== undefined) {
+            document.getElementById('device-name').innerText = d.NAME;
+            document.title = d.NAME;
+          }
+          if (d.T1 !== undefined) document.getElementById('T1').innerText = 'Temp1: ' + d.T1 + ' \u00B0C';
+          if (d.T2 !== undefined) document.getElementById('T2').innerText = 'Temp2: ' + d.T2 + ' \u00B0C';
+          if (d.OW1 !== undefined) document.getElementById('OW1').innerText = 'Tow: ' + d.OW1 + ' \u00B0C';
+          if (d.SP !== undefined) document.getElementById('SP').innerText = 'Setpoint: ' + d.SP + ' \u00B0C';
           if (d.PID !== undefined) document.getElementById('pid').innerText = 'PID Output: ' + d.PID + ' %';
           if (d.FAN !== undefined) {
             let fanOn = (parseInt(d.FAN) === 1);
             let fanEl = document.getElementById('fan');
-            fanEl.innerText = 'Fan Control: ' + (fanOn ? 'ON' : 'OFF');
+            fanEl.innerText = fanOn ? 'ON' : 'OFF';
             fanEl.style.color = fanOn ? 'green' : '#555';
           }
           if (d.RAM !== undefined) document.getElementById('ram').innerText = d.RAM;
@@ -76,22 +65,14 @@
           let el = document.getElementById('Std');
           if (hc >= 0 && hc < 7) {
             el.innerText = stdText[hc];
-            el.style.color = (hc == 0) ? 'green' : ((hc == 1 || hc == 3 || hc == 6) ? 'red' : 'blue');
+            el.style.color = (hc == 0) ? '#333' : ((hc == 1 || hc == 3 || hc == 6) ? 'red' : 'blue');
           }
-        });
+        })
+        .catch(err => console.log('Wachten op ESP...', err));
     }
 
-    function initChart() {
-      chart1 = new google.visualization.Gauge(document.getElementById('chart_div1'));
-      data1 = google.visualization.arrayToDataTable([['Label', 'Value'], ['T1 \u00B0C', 0]]);
-      chart2 = new google.visualization.Gauge(document.getElementById('chart_div2'));
-      data2 = google.visualization.arrayToDataTable([['Label', 'Value'], ['T2 \u00B0C', 0]]);
-      chart3 = new google.visualization.Gauge(document.getElementById('chart_div3'));
-      data3 = google.visualization.arrayToDataTable([['Label', 'Value'], ['OW \u00B0C', 0]]);
-      formatter = new google.visualization.NumberFormat({pattern: '0.0'});
-      upd();
-      setInterval(upd, 1000);
-    }
+    upd();
+    setInterval(upd, 2000);
 
     function openNav() {
       document.getElementById("open").style.display = "none";
